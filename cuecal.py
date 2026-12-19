@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 LIMIT = 8 * 1024 * 1024
-DAY100 = 360_000_000  # 100 hours
+CLOCK_LIMIT = 360_000_000  # 100 hours
 
 
 def millis(token):
@@ -17,7 +17,7 @@ def millis(token):
 
 
 def stamp(ms):
-    if not 0 <= ms < DAY100:
+    if not 0 <= ms < CLOCK_LIMIT:
         raise ValueError("time outside 00:00:00,000 through 99:59:59,999")
     seconds, fraction = divmod(ms, 1000)
     minutes, seconds = divmod(seconds, 60)
@@ -31,11 +31,12 @@ def calibrate(first, last):
     if c <= a or d <= b:
         raise ValueError("both source and target anchors must increase")
 
+    denominator = c - a
+
     def convert(t):
         # Round the complete affine map once. Half ties go to the later instant.
-        denominator = c - a
         numerator = b * denominator + (t - a) * (d - b)
-        if numerator < 0 or numerator > (DAY100 - 1) * denominator:
+        if numerator < 0 or numerator > (CLOCK_LIMIT - 1) * denominator:
             raise ValueError("projected endpoint outside representable range")
         return (2 * numerator + denominator) // (2 * denominator)
 
@@ -59,8 +60,12 @@ def retime(raw, convert):
             if len(fields) != 3 or fields[0] != str(number):
                 raise ValueError("expected sequential index, timing, then dialogue")
             dialogue = fields[2]
-            if any(not line.strip() for line in dialogue.split("\n")):
+            # A missing block separator can hide an unconverted timing line.
+            # Scan in place, even if a single cue contains millions of lines.
+            if re.search(r"^[^\S\n]*$", dialogue, re.MULTILINE):
                 raise ValueError("blank dialogue line")
+            if re.search(r"^[^\S\n]*[0-9]+:[^\n]*-->", dialogue, re.MULTILINE):
+                raise ValueError("timing-like dialogue; check cue separators")
             pair = fields[1].split(" --> ", 2)
             if len(pair) != 2:
                 raise ValueError("expected one spaced --> separator")
@@ -78,7 +83,7 @@ def retime(raw, convert):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path, help="new file, never overwritten")
     parser.add_argument("--first", nargs=2, required=True, metavar=("OLD", "NEW"))
